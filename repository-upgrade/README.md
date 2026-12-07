@@ -128,6 +128,8 @@ $ ./migrateRepository \
 > **Note:**  
 > Here, the `--sequence-increment` is set to `1000000`, which means that all sequences will be incremented by `1,000,000` during the migration.  
 > But it's possible to specify a different increment for each sequence with the notation `--sequence-increment batchId:1000000,dataNotifLogId:500000,loadId:1000000,revision:10000000`.
+>
+> Before importing roles, review the roles.json and remove DISCOVERY_MANAGEMENT, PLATFORM_ADMIN since they don't exist in SDP
 
 To import the exported repository data into SDP (assuming the export steps have already been executed):
 ```bash
