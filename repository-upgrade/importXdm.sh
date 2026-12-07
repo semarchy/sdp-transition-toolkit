@@ -1227,7 +1227,7 @@ if shouldImport "$resource"; then
       email=$(echo "$user" | json -r '.email')
       displayEmail=$(ellipsis "$email" 60)
       roles=$(echo "$user" | json -r '.roles | join(",")')
-      xDMUserRole="xDM User"
+      xDMUserRole="DM User"
       # add xDMUserRole to roles if not already present
       if [[ -n "$roles" ]] && [[ ! " $roles " =~ ",$xDMUserRole," ]]; then
         roles="$roles,$xDMUserRole"
