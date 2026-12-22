@@ -2,7 +2,7 @@
 set -eo pipefail
 
 cd "$(dirname "$0")"
-. ./migrateCommons
+. ./migrateCommons.sh
 
 function help {
   cat <<EOF
@@ -62,8 +62,10 @@ done
 require XDM_URL DATA_LOCATION
 WORKSPACE_DIR="$HOME/.migrate/${XDM_URL//[:\/]/_}"
 mkdir -p "$WORKSPACE_DIR"
+startLog "migrateDataLocation-${DATA_LOCATION}"
+checkMigrationMode
 STATUS_FILE="$WORKSPACE_DIR/status-data-location-${DATA_LOCATION}"
-SDP_DM_URL="${SDP_DM_URL:-$SDP_URL/dm}"
+SDP_DM_URL="${SDP_DM_URL:-${SDP_URL:+$SDP_URL/dm}}"
 [ -n "$SELF_HOSTED" ] && SELF_HOSTED_FLAG="--self-hosted" || SELF_HOSTED_FLAG=""
 [ -n "$LEGACY_KEYCLOAK" ] && LEGACY_KEYCLOAK_FLAG="--legacy-keycloak" || LEGACY_KEYCLOAK_FLAG=""
 
@@ -77,7 +79,7 @@ function exportDataLocationModel {
   executeOrSkip "Export data location model" || return 0
   require XDM_URL XDM_API_KEY MODEL_NAME MODEL_EDITION_KEY
   XDM_API_KEY="$XDM_API_KEY" \
-    run bash exportXdmModel \
+    run bash ./exportXdmModel.sh \
       --overwrite --workspace "$WORKSPACE_DIR" \
       --url "$XDM_URL" \
       --model "$MODEL_NAME" \
@@ -145,6 +147,14 @@ EOF
 EOF
   } |
     # Pass API Key via file descriptor to avoid it appearing in process list (/!\ does not work on Windows)
+    # Windows (Git Bash) alternative: Git Bash's curl is a native Windows program and cannot open /proc/self/fd/3,
+    # so the Authorization header is not sent. To run this step from Git Bash, replace the last two lines of the
+    # curl command below:
+    #       --header "@/proc/self/fd/3" \
+    #       --data-binary @- 3<<<"Authorization: Bearer $(accessToken)"
+    # with:
+    #       --header "Authorization: Bearer $(accessToken)" \
+    #       --data-binary @-
     curl -s --fail-with-body --location --request POST "$SDP_DM_URL/api/rest/internal/data-locations-attach" \
       --header 'Content-Type: application/json' \
       --header "@/proc/self/fd/3" \
@@ -158,7 +168,7 @@ function exportDataLocationResources {
   require XDM_URL XDM_API_KEY XDM_DB_PORT XDM_DB_HOST XDM_DB_USERNAME XDM_DB_PASSWORD DATA_LOCATION
   XDM_API_KEY="$XDM_API_KEY" \
   XDM_REPO_PWD="$XDM_DB_PASSWORD" \
-    run bash exportXdm \
+    run bash ./exportXdm.sh \
         --pretty --overwrite --workspace "$WORKSPACE_DIR" --url "$XDM_URL" \
         --repository-port "${XDM_DB_PORT}" --repository-host "$XDM_DB_HOST" --repository-username "$XDM_DB_USERNAME" \
         --data-locations "$DATA_LOCATION" \
@@ -182,7 +192,7 @@ function exportDataLocationLoads {
   require XDM_URL XDM_API_KEY XDM_DB_PORT XDM_DB_HOST XDM_DB_USERNAME XDM_DB_PASSWORD DATA_LOCATION
   XDM_API_KEY="$XDM_API_KEY" \
   XDM_REPO_PWD="$XDM_DB_PASSWORD" \
-    run bash exportXdm \
+    run bash ./exportXdm.sh \
         --pretty --overwrite --workspace "$WORKSPACE_DIR" --url "$XDM_URL" \
         --repository-port "${XDM_DB_PORT}" --repository-host "$XDM_DB_HOST" --repository-username "$XDM_DB_USERNAME" \
         --data-locations "$DATA_LOCATION" \
@@ -195,7 +205,7 @@ function exportDataLocationBatches {
   require XDM_URL XDM_API_KEY XDM_DB_PORT XDM_DB_HOST XDM_DB_USERNAME XDM_DB_PASSWORD DATA_LOCATION
   XDM_API_KEY="$XDM_API_KEY" \
   XDM_REPO_PWD="$XDM_DB_PASSWORD" \
-    run bash exportXdm \
+    run bash ./exportXdm.sh \
         --pretty --overwrite --workspace "$WORKSPACE_DIR" --url "$XDM_URL" \
         --repository-port "${XDM_DB_PORT}" --repository-host "$XDM_DB_HOST" --repository-username "$XDM_DB_USERNAME" \
         --data-locations "$DATA_LOCATION" \
@@ -217,7 +227,7 @@ EOF
 function importDataLocationResources {
   executeOrSkip "Import data location resources" || return 0
   require SDP_URL SDP_DM_URL DATA_LOCATION SDP_KEYCLOAK_URL SDP_TENANT_NAME
-  run bash importXdm \
+  run bash ./importXdm.sh \
       --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
       --keycloak-url "$SDP_KEYCLOAK_URL" --keycloak-realm "$SDP_TENANT_NAME" \
       --data-locations "$DATA_LOCATION" \
@@ -240,7 +250,7 @@ EOF
 function importDataLocationLoads {
   executeOrSkip "Import data location loads" || return 0
   require SDP_URL SDP_DM_URL DATA_LOCATION SDP_KEYCLOAK_URL SDP_TENANT_NAME
-  run bash importXdm \
+  run bash ./importXdm.sh \
       --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
       --keycloak-url "$SDP_KEYCLOAK_URL" --keycloak-realm "$SDP_TENANT_NAME" \
       --data-locations "$DATA_LOCATION" \
@@ -253,7 +263,7 @@ function importDataLocationLoads {
 function importDataLocationBatches {
   executeOrSkip "Import data location batches" || return 0
   require SDP_URL SDP_DM_URL DATA_LOCATION SDP_KEYCLOAK_URL SDP_TENANT_NAME
-  run bash importXdm \
+  run bash ./importXdm.sh \
       --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL"  \
       --keycloak-url "$SDP_KEYCLOAK_URL" --keycloak-realm "$SDP_TENANT_NAME" \
       --data-locations "$DATA_LOCATION" \
@@ -274,6 +284,14 @@ function sanitizeDataLocation {
 EOF
   } |
     # Pass API Key via file descriptor to avoid it appearing in process list (/!\ does not work on Windows)
+    # Windows (Git Bash) alternative: Git Bash's curl is a native Windows program and cannot open /proc/self/fd/3,
+    # so the Authorization header is not sent. To run this step from Git Bash, replace the last two lines of the
+    # curl command below:
+    #       --header "@/proc/self/fd/3" \
+    #       --data-binary @- 3<<<"Authorization: Bearer $(accessToken)"
+    # with:
+    #       --header "Authorization: Bearer $(accessToken)" \
+    #       --data-binary @-
     curl -s --fail-with-body --location --request POST "$SDP_DM_URL/api/rest/internal/data-locations-sanitize" \
       --header 'Content-Type: application/json' \
       --header "@/proc/self/fd/3" \
@@ -281,45 +299,63 @@ EOF
   executed "Sanitize data location"
 }
 
+function runSem { # sem args...
+  if [ -n "$SEM_CLIENT_ID" ]; then
+    require SDP_URL
+    run sem "$@" --url "${SDP_URL%/}"
+  else
+    run sem "$@"
+  fi
+}
+
 function setDataLocationReady {
   executeOrSkip "Set data location ready" || return 0
   require DATA_LOCATION
-  run sem dm data-locations set-status "$DATA_LOCATION" DL_READY
+  runSem dm data-locations set-status "$DATA_LOCATION" DL_READY
   executed "Set data location ready"
 }
 
-available importXdm exportXdm exportXdmModel sem sem-design curl
-checkSemAuthentication "$SDP_URL"
+# SDP access (URL, sem CLI, authentication) is only needed when importing
+if [ "$MIGRATION_MODE" != export ]; then
+  require SDP_URL
+  available sem sem-design curl
+  checkSemAuthentication "$SDP_URL"
+fi
 
 if [ -f "$STATUS_FILE" ]; then
   echo "Resuming migrate process..."
-  echo "To start over, delete the status file at: $STATUS_FILE"
 else
   echo "Starting migrate process..."
 fi
 
-echo
-prompt "🚨 Source data location ($DATA_LOCATION) must be frozen (no more changes) before migration 🚨
+# Export phase: those steps require access to source XDM instance
+if runPhase export; then
+  echo
+  prompt "🚨 Source data location ($DATA_LOCATION) must be frozen (no more changes) before migration 🚨
 You can do that for instance by setting it to maintenance mode and waiting for all jobs to complete.
 Press C to continue" "C" >/dev/null
 
-migrateData
-
-# Export phase: those steps require access to source XDM instance
-exportDataLocationResources
-fixExportedResources
-exportDataLocationLoads
-exportDataLocationBatches
-exportDataLocationModel
+  exportDataLocationResources
+  fixExportedResources
+  exportDataLocationLoads
+  exportDataLocationBatches
+  exportDataLocationModel
+fi
 
 # Import phase: those steps require access to target SDP instance
-convertDataLocationModel
-fixDataLocationModel
-buildDataLocationModelPayload
-createDataLocation
-importDataLocationResources
-fixImportedResources
-importDataLocationLoads
-importDataLocationBatches
-sanitizeDataLocation
-setDataLocationReady
+if runPhase import; then
+  migrateData
+  convertDataLocationModel
+  fixDataLocationModel
+  buildDataLocationModelPayload
+  createDataLocation
+  importDataLocationResources
+  fixImportedResources
+  importDataLocationLoads
+  importDataLocationBatches
+  sanitizeDataLocation
+  setDataLocationReady
+fi
+
+# Summary report of this run (steps, exported files, import results)
+writeReport "migrateDataLocation-${DATA_LOCATION}" "$WORKSPACE_DIR/dataLocations/${DATA_LOCATION}"

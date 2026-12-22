@@ -18,6 +18,100 @@ function die() { # message
   exit 1
 }
 
+ORANGE="$(tput setaf 3 2>/dev/null || true)"
+RESET="$(tput sgr0 2>/dev/null || true)"
+
+function warnBanner() { # line...
+  local line
+  >&2 echo "${ORANGE}################################################################################"
+  for line in "$@"; do >&2 echo "#  $line"; done
+  >&2 echo "################################################################################${RESET}"
+}
+
+# MIGRATION_MODE selects which phases run in this environment: export, import or both (default).
+function checkMigrationMode() {
+  MIGRATION_MODE="${MIGRATION_MODE:-both}"
+  MIGRATION_MODE="${MIGRATION_MODE,,}"
+  case "$MIGRATION_MODE" in
+    export|import|both) echo "Migration mode: $MIGRATION_MODE" ;;
+    *) die "MIGRATION_MODE must be export, import or both (got '$MIGRATION_MODE')" ;;
+  esac
+}
+
+# Returns 0 when the given phase runs in the current MIGRATION_MODE, otherwise warns and returns 1.
+# Skipped steps are not recorded in the status file, so a later run in the other mode resumes them.
+function runPhase() { # export|import
+  if [ "$MIGRATION_MODE" = both ] || [ "$MIGRATION_MODE" = "$1" ]; then
+    return 0
+  fi
+  echo
+  warnBanner "MIGRATION_MODE is '$MIGRATION_MODE': ${1^^} steps are skipped in this run." \
+    "If you intend to only $MIGRATION_MODE in this environment, this is fine." \
+    "Run again with MIGRATION_MODE=$1 (or both) where that access is available."
+  return 1
+}
+
+function startLog() { # logName
+  local logDir="$WORKSPACE_DIR/logs"
+  mkdir -p "$logDir"
+  LOG_FILE="$logDir/$1-$(date +%Y%m%d-%H%M%S).log"
+  # Screen keeps colours and spinner; the log file gets plain text:
+  # strip spinner frames (backspace + cyan + frame + reset), then any other terminal codes and backspaces
+  exec > >(tee >(sed -u -E 's/\x08\x1b\[36m[^\x1b]*\x1b\(B\x1b\[m//g; s/\x1b\[[0-9;?]*[A-Za-z]//g; s/\x1b\(B//g; s/\x08//g' >> "$LOG_FILE")) 2>&1
+  echo "Logging to: $LOG_FILE"
+  echo "Started: $(date '+%Y-%m-%d %H:%M:%S')  Command: ${0##*/} $SCRIPT_ARGS"
+}
+
+# Writes a Markdown summary of the run to $WORKSPACE_DIR/reports/<reportName>-<timestamp>.md:
+# steps completed (status file), exported files with item counts (workspace content),
+# and per-resource import results (the "... imported in ..." summary lines printed by importXdm.sh).
+# Only names and counts are read: never put exported JSON content or user details in the report.
+function writeReport() { # reportName exportDir...
+  local name="$1"; shift
+  local reportDir="$WORKSPACE_DIR/reports" dir file count importLines
+  mkdir -p "$reportDir"
+  REPORT_FILE="$reportDir/$name-$(date +%Y%m%d-%H%M%S).md"
+  {
+    echo "# $name"
+    echo
+    echo "Generated $(date '+%Y-%m-%d %H:%M:%S') | xDM: $XDM_URL | SDP: $SDP_URL | Log: ${LOG_FILE##*/}"
+    echo
+    echo "## Steps completed"
+    echo
+    if [ -s "$STATUS_FILE" ]; then
+      cut -d: -f1 "$STATUS_FILE" | sed 's/^/- /'
+    else
+      echo "_None_"
+    fi
+    echo
+    echo "## Exported (workspace content)"
+    echo
+    echo "| File | Items |"
+    echo "|---|---|"
+    for dir in "$@"; do
+      for file in "$dir"/*; do
+        [ -f "$file" ] || continue
+        case "$file" in
+          *.json) count="$(jq 'if type=="array" then length else 1 end' "$file" 2>/dev/null || echo "?")" ;;
+          *)      count="file" ;;
+        esac
+        echo "| ${file#"$WORKSPACE_DIR"/} | $count |"
+      done
+    done
+    echo
+    echo "## Imported (this run)"
+    echo
+    importLines="$(grep -a "imported in" "$LOG_FILE" 2>/dev/null || true)"
+    if [ -n "$importLines" ]; then
+      sed -E 's/\x1b\[[0-9;]*m//g; s/^-+ *//; s/ *-+ *$//; s/^/- /' <<<"$importLines"
+    else
+      echo "_No import results in this run's log (import not run in this run, or no log)_"
+    fi
+  } >"$REPORT_FILE"
+  echo
+  echo "Report written to: $REPORT_FILE"
+}
+
 function askForValue() { # message defaultValue
   local message="$1"
   local defaultValue="$2"
@@ -76,6 +170,7 @@ function require() { # [var1 ...]
 
 function checkSemAuthentication() { # sdpUrl
   local sdpUrl="${1%/}"
+  if [ -z "$sdpUrl" ]; then return; fi
   if [ -n "$SEM_CLIENT_ID" ]; then
     sem auth token --url "$sdpUrl" >/dev/null 2>&1 ||
       die "You must provide valid Client ID and Client Secret parameters or environment variables to authenticate against $sdpUrl."

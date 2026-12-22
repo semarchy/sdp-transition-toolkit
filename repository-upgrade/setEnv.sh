@@ -9,9 +9,20 @@
 #
 # Replace every <...> placeholder. Do not commit this file once it holds real
 # API keys, passwords or client secrets.
-# Variables are only checked when the step that needs them runs, so you can
-# leave the SDP ones as placeholders while only exporting from xDM.
+# Variables are only checked when the step that needs them runs. Set
+# MIGRATION_MODE below to choose which phases run in this environment.
 # -----------------------------------------------------------------------------
+
+# ===== Migration mode (both scripts) ========================================
+# Which phases run in this environment (case-insensitive):
+#   export : xDM access only. Exports into the workspace (~/.migrate/<xdm-url>/).
+#            SDP URLs, sem CLI and sem authentication are not checked; import
+#            steps are skipped with a warning.
+#   import : SDP access only. Imports from an existing workspace copied from the
+#            export machine (same XDM_URL, so the same workspace folder); export
+#            steps are skipped with a warning.
+#   both   : default. Full migration, needs access to both xDM and SDP.
+export MIGRATION_MODE="both"
 
 # ===== Source: xDM instance (both scripts) ==================================
 export XDM_URL="http://localhost:8088/semarchy"        # Base URL of the xDM instance
@@ -24,9 +35,11 @@ export XDM_DB_USERNAME="semarchy_repository"           # Repository DB user
 export XDM_DB_PASSWORD="<xdm-db-password>"             # Repository DB password
 
 # ===== Target: SDP instance (both scripts) ==================================
-export SDP_URL="https://<sdp-host>"                    # Base URL of the SDP instance
+# SDP_URL and SDP_KEYCLOAK_URL: required when MIGRATION_MODE is import or both.
+# With MIGRATION_MODE=export they are not used: leave them as placeholders or empty.
+export SDP_URL="https://<sdp-host>"                    # Base URL of the SDP instance (import/both only)
 export SDP_TENANT_NAME="<sdp-tenant-name>"             # Target SDP tenant name
-export SDP_KEYCLOAK_URL="https://<sdp-host>/auth"      # Keycloak base URL of the tenant
+export SDP_KEYCLOAK_URL="https://<sdp-host>/auth"      # Keycloak base URL of the tenant (import/both only)
 
 # ===== Flags (both scripts) =================================================
 # WARNING: any non-empty value turns the flag ON (even "false").
@@ -51,6 +64,7 @@ export SEQUENCE_INCREMENT="1000000"
 export DATA_LOCATION="<data-location-name>"            # Data location to migrate
 export DATASOURCE="<datasource-name>"                  # Datasource used by the data location
 export MODEL_NAME="<model-name>"                       # Model to export/convert/import
+export HOME="<target-local-folder-path>"               # This is where the scripts will export and the imports pickup configurations
 export MODEL_ROOT_FOLDER="$HOME/DXP/<model-name>"      # Model root folder in the DXP workspace containing the 'src' folder
 # MODEL_EDITION_KEY: set it to export + convert the model from xDM.
 # Leave it unset if the converted model already exists in MODEL_ROOT_FOLDER.

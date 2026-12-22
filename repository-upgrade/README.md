@@ -27,19 +27,20 @@ Run the repository migration first. The data location migration expects roles, d
 |---|---|---|---|
 | `migrateRepository.sh` | ~190 | **Orchestrator** for the repository flow. Defines the steps, keeps resume state, delegates the work. | Operator |
 | `migrateDataLocation.sh` | ~325 | **Orchestrator** for the data-location flow. | Operator |
-| `migrateCommons.sh` | ~96 | Shared helpers for the two orchestrators only (step and resume engine, prompts, sem auth checks). | Sourced by both orchestrators |
+| `migrateCommons.sh` | ~190 | Shared helpers for the two orchestrators only (step and resume engine, prompts, sem auth checks, migration mode, run log and report). | Sourced by both orchestrators |
 | `exportXdm.sh` | ~1630 | **Worker**: exports repository and data-location resources from xDM (REST API plus direct SQL on the repository DB) into the workspace. | Both orchestrators |
 | `exportXdmModel.sh` | ~630 | **Worker**: exports one model edition (XML plus i18n zip) from xDM. | `migrateDataLocation` |
 | `importXdm.sh` | ~2660 | **Worker**: imports workspace content into SDP via the `sem` CLI, Keycloak admin API and DM internal REST endpoints. | Both orchestrators |
+| `setEnv.sh` | | Template of all environment variables, including `MIGRATION_MODE`. Fill it in and source it before running a script. | Operator |
 | `README.md` | | Operator guide. | |
 
-> ⚠️ **Naming:** the files in the repo end in `.sh`, but the orchestrators refer to them **without** the extension (`. ./migrateCommons`, `run bash exportXdm`, `available importXdm exportXdm exportXdmModel …`). `available` uses `type`, which looks the names up on `PATH`. Wherever the scripts are deployed, they must exist under the extensionless names, and the folder must be on `PATH` (or the names provided some other way) for the `available` check to pass. Keep this in mind when you add or rename a script.
+> **Naming:** the orchestrators load and call the other scripts by their `.sh` names from their own folder (`. ./migrateCommons.sh`, `run bash ./importXdm.sh …`). Keep all the scripts together in one folder; nothing needs to be on `PATH` or renamed. Run the orchestrators with `bash ./migrateRepository.sh` and `bash ./migrateDataLocation.sh`.
 
 ## Pre-requisites
 
 During the migration process, either for a repository migration or a data location migration, the scripts first extract data from the source xDM instance, store them temporarily on disk in the migration workspace (`<user-dir>/.migrate`), and then push them to the target SDP instance.  
-Therefore, the machine executing the migration scripts must have access to both the source xDM instance and the target SDP instance.
-If that's not the case, you can execute the script to only extract the data from the source instance, transfer the migration workspace to a machine that has access to the target instance, and then reexecute the script to push the data to the target instance. As the current status of the script (the set of already executed steps) is stored in the migration workspace, the script will continue from where it stopped.
+By default (`MIGRATION_MODE=both`), the machine executing the migration scripts must have access to both the source xDM instance and the target SDP instance.
+If no single machine has both, run the export on a machine with xDM access (`MIGRATION_MODE=export`), copy the migration workspace to a machine with SDP access, and run the import there (`MIGRATION_MODE=import`). See [Migration mode](#migration-mode-export--import--both).
 
 ### Tools
 
@@ -50,7 +51,7 @@ The migration scripts require the following tools to be installed on the machine
 * **psql** for accessing the xDM repository database (if using PostgreSQL)
 * **sqlcmd** for accessing the xDM repository database (if using MS SQL Server)
 * **sqlplus** for accessing the xDM repository database (if using Oracle Database)
-* **sem** and **sem-design** CLIs for interacting with DM
+* **sem** and **sem-design** CLIs for interacting with DM (only needed, and only checked, when `MIGRATION_MODE` is `import` or `both`)
 * **VS Code** with **DXP extension** (optional, for editing generated model files, but this can be done on another host)
 
 > Note: **sem-design** CLI and **DXP extension** must be in the same version.
@@ -87,11 +88,81 @@ Exemple of manual steps:
 * Fix secrets in SDP after migration (passwords are not migrated)
 * Migrate all Data Location data (SaaS migration)
 
+## Migration mode (export / import / both)
+
+The environment variable `MIGRATION_MODE` tells both scripts which phases to run on the current machine. Set it in `setEnv.sh` (or `export MIGRATION_MODE=...`) before running a script. The value is case-insensitive.
+
+| `MIGRATION_MODE` | Use it when the machine has access to | Export steps | Import steps | SDP checks at start (`SDP_URL`, `sem`/`sem-design`, `sem` authentication) |
+|---|---|---|---|---|
+| `both` (default, also used when unset or empty) | xDM **and** SDP | Run | Run | Yes |
+| `export` | xDM only | Run | Skipped, with a warning | No |
+| `import` | SDP only | Skipped, with a warning | Run | Yes |
+
+Any other value stops the script with `FATAL: MIGRATION_MODE must be export, import or both`.
+
+**What counts as export and import steps**
+
+| Script | Export steps | Import steps |
+|---|---|---|
+| `migrateRepository.sh` | Export repository resources, Fix exported resources, Export repository sequences | Import repository resources, Fix imported resources, Import users, Import repository sequences |
+| `migrateDataLocation.sh` | "Data location must be frozen" confirmation, Export data location resources, Fix exported resources, Export data location loads, Export data location batches, Export data location model | Migrate data, Convert data location model, Fix data location model, Build data location model payload, Create data location, Import data location resources, Fix imported resources, Import data location loads, Import data location batches, Sanitize data location, Set data location ready |
+
+> The model conversion and build steps (`sem-design`) count as import steps: they run on the machine where `sem-design` and the DXP workspace are available.
+
+**Inputs needed per mode**
+
+| Mode | Needed | Not used |
+|---|---|---|
+| `export` | `XDM_URL`, `XDM_API_KEY`, `XDM_DB_*`, `SEQUENCE_INCREMENT` (repository); also `DATA_LOCATION`, `MODEL_NAME`, `MODEL_EDITION_KEY` (data location) | `SDP_URL`, `SDP_KEYCLOAK_URL`, `SDP_TENANT_NAME`, `SEM_CLIENT_*`: leave them as placeholders or empty |
+| `import` | `XDM_URL` (same value as on the export machine, see below), `SDP_URL`, `SDP_KEYCLOAK_URL`, `SDP_TENANT_NAME`; also `DATA_LOCATION`, `DATASOURCE`, `MODEL_NAME`, `MODEL_ROOT_FOLDER`, and `MODEL_EDITION_KEY` to convert the exported model (not needed if the converted model is already in `MODEL_ROOT_FOLDER`) (data location) | `XDM_API_KEY`, `XDM_DB_*` |
+| `both` | All of the above | |
+
+When a phase is skipped, the script prints an orange banner such as:
+
+```
+################################################################################
+#  MIGRATION_MODE is 'export': IMPORT steps are skipped in this run.
+#  If you intend to only export in this environment, this is fine.
+#  Run again with MIGRATION_MODE=import (or both) where that access is available.
+################################################################################
+```
+
+Skipped steps are **not** recorded in the status file, so a later run in the other mode runs them, and steps already executed are not repeated.
+
+### Running export and import on different machines
+
+1. **On the machine with xDM access**, in `setEnv.sh` set `MIGRATION_MODE="export"` and the xDM variables, then:
+   ```bash
+   source ./setEnv.sh
+   bash ./migrateRepository.sh
+   bash ./migrateDataLocation.sh      # once per data location, changing DATA_LOCATION each time
+   ```
+2. **Copy the whole workspace folder** to the machine with SDP access, to the same location under the user's home directory: `~/.migrate/<xdm-url-folder>/`.
+   The folder name is `XDM_URL` with `:` and `/` replaced by `_`; for example `http://localhost:8088/semarchy` gives `~/.migrate/http___localhost_8088_semarchy/`.
+   Copy everything in it, including the `status-*` files: they record which steps are done.
+3. **On the machine with SDP access**, in `setEnv.sh` set `MIGRATION_MODE="import"`, `XDM_URL` to **exactly the same value** as on the export machine (it is only used to find the workspace folder; xDM is not contacted), and the SDP variables. Authenticate the `sem` CLI (or set `SEM_CLIENT_ID` / `SEM_CLIENT_SECRET`), then:
+   ```bash
+   source ./setEnv.sh
+   bash ./migrateRepository.sh
+   bash ./migrateDataLocation.sh      # once per data location
+   ```
+4. For the data location model steps, make sure `MODEL_ROOT_FOLDER` points to the DXP workspace on the import machine.
+
+> ⚠️ Run `migrateRepository.sh` in import mode **before** importing any data location, as in a single-machine migration.
+
+### Logs and reports
+
+Each run writes, inside the workspace folder:
+- `logs/<script>-<timestamp>.log`: everything the run printed, including the migration mode and any skipped-phase banner;
+- `reports/<script>-<timestamp>.md`: steps completed, exported files with item counts, and the import results of that run.
+
+In `export` mode the report's "Imported" section is empty by design.
+
 ## Migration of the Repository
 
 To migrate the repository from xDM to SDP, execute the `migrateRepository` script with the required inputs.  
 Inputs can be provided as command line options or as environment variables (recommended for sensitive inputs such as API Keys and passwords to avoid exposing them in command line history).  
-They are checked only when the script executes the corresponding step, so for instance, if you execute the script to only extract data from xDM (stopping it at the beginning of the first import step), you don't need to provide SDP related inputs.
+They are checked only when the script executes the corresponding step. To only extract data from xDM, set `MIGRATION_MODE=export`: SDP related inputs are then not needed (see [Migration mode](#migration-mode-export--import--both)).
 
 | Option name            | Environment Variable | Description                                                          |
 |------------------------|----------------------|----------------------------------------------------------------------|
@@ -101,9 +172,10 @@ They are checked only when the script executes the corresponding step, so for in
 | `--xdm-db-port`        | `XDM_DB_PORT`        | Port of the xDM repository schema                                    |
 | `--xdm-db-username`    | `XDM_DB_USERNAME`    | Username for accessing the xDM repository schema                     |
 | `--xdm-db-password`    | `XDM_DB_PASSWORD`    | Password for accessing the xDM repository schema                     |
-| `--sdp-url`            | `SDP_URL`            | Base URL of the SDP instance                                         |
-| `--sdp-tenant-name`    | `SDP_TENANT_NAME`    | Name of the target SDP tenant                                        |
-| `--sdp-keycloak-url`   | `SDP_KEYCLOAK_URL`   | Base URL of the Keycloak instance used by the target SDP tenant      |
+| `--sdp-url`            | `SDP_URL`            | Base URL of the SDP instance (`import`/`both` modes only)            |
+| `--sdp-tenant-name`    | `SDP_TENANT_NAME`    | Name of the target SDP tenant (`import`/`both` modes only)           |
+| `--sdp-keycloak-url`   | `SDP_KEYCLOAK_URL`   | Base URL of the Keycloak instance used by the target SDP tenant (`import`/`both` modes only) |
+| (none)                 | `MIGRATION_MODE`     | Phases to run: `export`, `import` or `both` (default)               |
 | `--sequence-increment` | `SEQUENCE_INCREMENT` | Increment to apply to sequences during migration to avoid collisions |
 | `--self-hosted`        | `SELF_HOSTED`        | Set this flag if the target SDP instance is Self Hosted (on premise) |
 | `--client-id`          | `SEM_CLIENT_ID`      | Client ID used for service account authentication                    |  
@@ -113,9 +185,10 @@ They are checked only when the script executes the corresponding step, so for in
 
 Examples:
 
-To export the repository from xDM:
+To only export the repository from xDM:
 ```bash
-$ ./migrateRepository \
+$ export MIGRATION_MODE=export
+$ bash ./migrateRepository.sh \
     --xdm-api-key "<API_KEY>" \
     --xdm-db-host "localhost" \
     --xdm-db-port "5432" \
@@ -131,19 +204,21 @@ $ ./migrateRepository \
 >
 > Before importing roles, review the roles.json and remove DISCOVERY_MANAGEMENT, PLATFORM_ADMIN since they don't exist in SDP
 
-To import the exported repository data into SDP (assuming the export steps have already been executed):
+To import the exported repository data into SDP (assuming the export steps have already been executed, and the workspace copied if this is another machine):
 ```bash
+$ export MIGRATION_MODE=import
+$ export XDM_URL="http://localhost:8088/semarchy"   # same value as for the export
 $ export SDP_URL="https://dm-migration.selfhosted.net"
 $ export SDP_TENANT_NAME="dm-migration"
 $ export SDP_KEYCLOAK_URL="https://selfhosted.net/auth"
-$ ./migrateRepository
+$ bash ./migrateRepository.sh
 ```
 
 ## Migration of a Data Location
 
 To migrate a data location from xDM to SDP, execute the `migrateDataLocation` script with the required inputs.  
 Inputs can be provided as command line options or as environment variables (recommended for sensitive inputs such as API Keys and passwords to avoid exposing them in command line history).
-They are checked only when the script executes the corresponding step, so for instance, if you execute the script to only extract data from xDM, you don't need to provide SDP related inputs.
+They are checked only when the script executes the corresponding step. To only extract data from xDM, set `MIGRATION_MODE=export`: SDP related inputs are then not needed (see [Migration mode](#migration-mode-export--import--both)).
 
 | Option name           | Environment Variable | Description                                                          |
 |-----------------------|----------------------|----------------------------------------------------------------------|
@@ -153,9 +228,10 @@ They are checked only when the script executes the corresponding step, so for in
 | `--xdm-db-port`       | `XDM_DB_PORT`        | Port of the xDM repository schema                                    |
 | `--xdm-db-username`   | `XDM_DB_USERNAME`    | Username for accessing the xDM repository schema                     |
 | `--xdm-db-password`   | `XDM_DB_PASSWORD`    | Password for accessing the xDM repository schema                     |
-| `--sdp-url`           | `SDP_URL`            | Base URL of the SDP instance                                         |
-| `--sdp-tenant-name`   | `SDP_TENANT_NAME`    | Name of the target SDP tenant                                        |
-| `--sdp-keycloak-url`  | `SDP_KEYCLOAK_URL`   | Base URL of the Keycloak instance used by the target SDP tenant      |
+| `--sdp-url`           | `SDP_URL`            | Base URL of the SDP instance (`import`/`both` modes only)            |
+| `--sdp-tenant-name`   | `SDP_TENANT_NAME`    | Name of the target SDP tenant (`import`/`both` modes only)           |
+| `--sdp-keycloak-url`  | `SDP_KEYCLOAK_URL`   | Base URL of the Keycloak instance used by the target SDP tenant (`import`/`both` modes only) |
+| (none)                | `MIGRATION_MODE`     | Phases to run: `export`, `import` or `both` (default)               |
 | `--legacy-keycloak`   | `LEGACY_KEYCLOAK`    | Set this flag to use legacy keycloak APIs                            |
 | `--data-location`     | `DATA_LOCATION`      | Name of the data location to migrate                                 |
 | `--datasource`        | `DATASOURCE`         | Name of the datasource to use for the data location                  |
@@ -170,12 +246,14 @@ They are checked only when the script executes the corresponding step, so for in
 > - The `--model-edition-key` is only necessary if the script needs to export and convert the model from xDM.  
 > If the model is already present in the model root folder (converted by another mean), the script will use it directly.
 > - `--client-id` and `--client-secret` should both be provided only if the sem CLI is not already authenticated (session, profile) against the target SDP platform.
+> - With `MIGRATION_MODE=both`, the "Migrate data" pause comes after the export steps and before "Convert data location model": migrate the data at that point. With `MIGRATION_MODE=import`, it is the first step of the run.
 
 > **Tip:** instead of exporting each variable by hand, fill in `setEnv.sh` and source it once per shell session (`source ./setEnv.sh`) before running the script.
 
+Example of a full migration (`MIGRATION_MODE` unset or `both`), on a machine with access to xDM and SDP:
 
 ```bash
-./migrateDataLocation \
+bash ./migrateDataLocation.sh \
   --xdm-api-key "<API_KEY>" \
   --xdm-url "http://localhost:8088/semarchy" \
   --xdm-db-host "localhost" \

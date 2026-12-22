@@ -2,7 +2,7 @@
 set -eo pipefail
 
 cd "$(dirname "$0")"
-. ./migrateCommons
+. ./migrateCommons.sh
 
 function help {
   cat <<EOF
@@ -51,12 +51,12 @@ while (($#)); do
   esac
 done
 
-require SDP_URL
-SDP_DM_URL="${SDP_DM_URL:-$SDP_URL/dm}"
-
 require XDM_URL
 WORKSPACE_DIR="$HOME/.migrate/${XDM_URL//[:\/]/_}"
 mkdir -p "$WORKSPACE_DIR"
+startLog "migrateRepository"
+checkMigrationMode
+SDP_DM_URL="${SDP_DM_URL:-${SDP_URL:+$SDP_URL/dm}}"
 STATUS_FILE="$WORKSPACE_DIR/status-repository"
 [ -n "$SELF_HOSTED" ] && SELF_HOSTED_FLAG="--self-hosted" || SELF_HOSTED_FLAG=""
 [ -n "$LEGACY_KEYCLOAK" ] && LEGACY_KEYCLOAK_FLAG="--legacy-keycloak" || LEGACY_KEYCLOAK_FLAG=""
@@ -66,7 +66,7 @@ function exportRepositoryResources {
   require XDM_API_KEY XDM_URL XDM_DB_PORT XDM_DB_HOST XDM_DB_USERNAME XDM_DB_PASSWORD
   XDM_API_KEY="$XDM_API_KEY" \
   XDM_REPO_PWD="$XDM_DB_PASSWORD" \
-    run bash exportXdm \
+    run bash ./exportXdm.sh \
         --pretty --overwrite --workspace "$WORKSPACE_DIR" --url "$XDM_URL" \
         --repository-port "${XDM_DB_PORT}" --repository-host "$XDM_DB_HOST" --repository-username "$XDM_DB_USERNAME" \
       users \
@@ -102,7 +102,7 @@ EOF
 function importRepositoryResources {
   executeOrSkip "Import repository resources" || return 0
   require SDP_URL SDP_DM_URL SDP_TENANT_NAME SDP_KEYCLOAK_URL
-    run bash importXdm \
+    run bash ./importXdm.sh \
         --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
         --keycloak-realm "$SDP_TENANT_NAME" --keycloak-url "$SDP_KEYCLOAK_URL" \
         $SELF_HOSTED_FLAG \
@@ -134,7 +134,7 @@ EOF
 function importUsers {
   executeOrSkip "Import users" || return 0
   require SDP_URL SDP_DM_URL SDP_TENANT_NAME SDP_KEYCLOAK_URL
-    run bash importXdm \
+    run bash ./importXdm.sh \
         --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
         --keycloak-realm "$SDP_TENANT_NAME" --keycloak-url "$SDP_KEYCLOAK_URL" \
         $SELF_HOSTED_FLAG \
@@ -148,7 +148,7 @@ function exportRepositorySequences {
   require XDM_URL XDM_DB_PORT XDM_DB_HOST XDM_DB_USERNAME XDM_DB_PASSWORD SEQUENCE_INCREMENT
   XDM_API_KEY="$XDM_API_KEY" \
   XDM_REPO_PWD="$XDM_DB_PASSWORD" \
-    run bash exportXdm \
+    run bash ./exportXdm.sh \
         --pretty --overwrite --workspace "$WORKSPACE_DIR" --url "$XDM_URL" \
         --repository-port "${XDM_DB_PORT}" --repository-host "$XDM_DB_HOST" --repository-username "$XDM_DB_USERNAME" \
         --sequence-increment "$SEQUENCE_INCREMENT" \
@@ -159,7 +159,7 @@ function exportRepositorySequences {
 function importRepositorySequences {
   executeOrSkip "Import repository sequences" || return 0
   require SDP_URL SDP_DM_URL SDP_TENANT_NAME SDP_KEYCLOAK_URL
-    run bash importXdm \
+    run bash ./importXdm.sh \
         --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
         --keycloak-realm "$SDP_TENANT_NAME" --keycloak-url "$SDP_KEYCLOAK_URL" \
         $SELF_HOSTED_FLAG \
@@ -168,23 +168,33 @@ function importRepositorySequences {
   executed "Import repository sequences"
 }
 
-available importXdm exportXdm sem sem-design
-checkSemAuthentication "$SDP_URL"
+# SDP access (URL, sem CLI, authentication) is only needed when importing
+if [ "$MIGRATION_MODE" != export ]; then
+  require SDP_URL
+  available sem sem-design
+  checkSemAuthentication "$SDP_URL"
+fi
 
 if [ -f "$STATUS_FILE" ]; then
   echo "Resuming migrate process..."
-  echo "To start over, delete the status file at: $STATUS_FILE"
 else
   echo "Starting migrate process..."
 fi
 
 # Export phase: those steps require access to source XDM instance
-exportRepositoryResources
-fixExportedResources
-exportRepositorySequences
+if runPhase export; then
+  exportRepositoryResources
+  fixExportedResources
+  exportRepositorySequences
+fi
 
 # Import phase: those steps require access to target SDP instance
-importRepositoryResources
-fixImportedResources
-importUsers
-importRepositorySequences
+if runPhase import; then
+  importRepositoryResources
+  fixImportedResources
+  importUsers
+  importRepositorySequences
+fi
+
+# Summary report of this run (steps, exported files, import results)
+writeReport "migrateRepository" "$WORKSPACE_DIR/repository"

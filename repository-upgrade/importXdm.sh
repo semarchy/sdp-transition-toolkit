@@ -658,7 +658,7 @@ kcCreateOrUpdateUser() {
 kcSendUserInviteEmail() {
   local userId="$1"
   local redirect_uri="$(curl -Gso /dev/null -w '%{url_effective}' --data-urlencode "redirect_uri=$sdpUrl/welcome/api/auth/login" "http://localhost" | cut -d? -f2-)"
-  kcHttp PUT "$KEYCLOAK_REALM_URL/users/$userId/execute-actions-email?lifespan=259200&client_id=sem-welcome&$redirect_uri" \
+  kcHttp PUT "$KEYCLOAK_REALM_URL/users/$userId/execute-actions-email?lifespan=259200&client_id=sem-welcome-ui&$redirect_uri" \
     -H "Content-Type: application/json" \
     -d '["VERIFY_EMAIL","UPDATE_PASSWORD"]'
 }
@@ -671,6 +671,16 @@ kcDeleteUser() { # userID
 kcGetUserIdByName() { # username
   local username="$1"
   json -r '.[] | select(.username == "'"$username"'") | .id' <<<"$(kcGetUsers)"
+}
+
+# Looks the user up directly in Keycloak (not in the kcGetUsers cache, which is
+# loaded at startup and does not contain users created during this run)
+kcGetUserIdByEmail() { # email
+  local email="$1"
+  kcHttp GET "$KEYCLOAK_REALM_URL/users" -G \
+    --data-urlencode "username=$email" \
+    --data-urlencode "exact=true"
+  json -r '.[0].id // empty' <<<"$HTTP_BODY"
 }
 
 kcGetRoles() {
@@ -1227,7 +1237,7 @@ if shouldImport "$resource"; then
       email=$(echo "$user" | json -r '.email')
       displayEmail=$(ellipsis "$email" 60)
       roles=$(echo "$user" | json -r '.roles | join(",")')
-      xDMUserRole="DM User"
+      xDMUserRole="xDM User"
       # add xDMUserRole to roles if not already present
       if [[ -n "$roles" ]] && [[ ! " $roles " =~ ",$xDMUserRole," ]]; then
         roles="$roles,$xDMUserRole"
@@ -1257,13 +1267,18 @@ if shouldImport "$resource"; then
         if [ $? -ne 0 ]; then
           continue
         fi
-        userId=$(run kcGetUserIdByName "$email")
+        userId=$(run kcGetUserIdByEmail "$email")
       fi
 
-      if [ -n "$userId" ]; then
-        info -n "   sending invitation email"
-        runWithSpinner kcSendUserInviteEmail "$userId"
+      if [ -z "$userId" ]; then
+      error "   ⚠️ Could not find Keycloak user id for $displayEmail, skipping invitation email and role assignment\n"
+        failed=$((failed+1))
+        continue
       fi
+
+      info -n "   sending invitation email"
+      runWithSpinner kcSendUserInviteEmail "$userId"
+      
 
       if [ -n "$roles" ]; then
         # for each role in roles, assign it to user
