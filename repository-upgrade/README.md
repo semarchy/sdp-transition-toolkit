@@ -232,7 +232,6 @@ They are checked only when the script executes the corresponding step. To only e
 | `--sdp-tenant-name`   | `SDP_TENANT_NAME`    | Name of the target SDP tenant (`import`/`both` modes only)           |
 | `--sdp-keycloak-url`  | `SDP_KEYCLOAK_URL`   | Base URL of the Keycloak instance used by the target SDP tenant (`import`/`both` modes only) |
 | (none)                | `MIGRATION_MODE`     | Phases to run: `export`, `import` or `both` (default)               |
-| `--legacy-keycloak`   | `LEGACY_KEYCLOAK`    | Set this flag to use legacy keycloak APIs                            |
 | `--data-location`     | `DATA_LOCATION`      | Name of the data location to migrate                                 |
 | `--datasource`        | `DATASOURCE`         | Name of the datasource to use for the data location                  |
 | `--model-name`        | `MODEL_NAME`         | Name of the model to export/convert/import                           |

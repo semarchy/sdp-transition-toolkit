@@ -41,8 +41,6 @@ DEFAULT_WORKSPACE="./exportWorkspace"
 DEFAULT_KEYCLOAK_USERNAME="semadmin"
 DEFAULT_USER_LANGUAGE="en"
 
-LEGACY_KEYCLOAK=false
-
 CHANGE_ME_PASSWORD='{ "type": "secret-shared", "vaultName": "Not a vault", "secretName": "Change me", "secretProperty": "Change me" }'
 
 AVAILABLE_RESOURCES=(
@@ -126,7 +124,6 @@ Arguments
         $(bold "                             ") Note: service account authentication also requires client secret to be provided (via \$SEM_CLIENT_SECRET)
         $(bold "--keycloak-url              :") Keycloak Admin URL. Default: <SDP_URL>/auth
         $(bold "--keycloak-realm            :") Keycloak Realm. Default: $DEFAULT_REALM
-        $(bold "--legacy-keycloak           :") Use legacy keycloak API (instead of Platform keycloak)
         $(bold "--user-default-language     :") Language for user's without a supported keycloak language. Default: $DEFAULT_USER_LANGUAGE
         $(bold "--no-spinner                :") Disable wait spinner
         $(bold "--no-icons                  :") Disable icons
@@ -452,18 +449,12 @@ smToken() {
 
 ############## Keycloak related functions
 setKeycloakRealmUrl() {
-  if [ "$LEGACY_KEYCLOAK" = "false" ]; then
-    KEYCLOAK_REALM_URL="$keycloakUrl/realms/$keycloakRealm/platform"
-    # test if Platform Keycloak API is accessible
-    http GET "$KEYCLOAK_REALM_URL/users/profile" skipHttpCheckStatus \
-                        -H "Authorization: Bearer $(smToken)"
-    if [[ ! "$HTTP_STATUS" =~ ^2 ]]; then
-      warn "Unable to access Keycloak Platform realm API at $KEYCLOAK_REALM_URL. Reverted to legacy Keycloak API."
-      export LEGACY_KEYCLOAK=true
-      export KEYCLOAK_REALM_URL="$keycloakUrl/admin/realms/$keycloakRealm"
-    fi
-  else
-    export KEYCLOAK_REALM_URL="$keycloakUrl/admin/realms/$keycloakRealm"
+  export KEYCLOAK_REALM_URL="$keycloakUrl/realms/$keycloakRealm/platform"
+  # Fail fast if the Platform Keycloak API is not reachable
+  http GET "$KEYCLOAK_REALM_URL/users/profile" skipHttpCheckStatus \
+                      -H "Authorization: Bearer $(smToken)"
+  if [[ ! "$HTTP_STATUS" =~ ^2 ]]; then
+    die "Unable to access Keycloak Platform API at $KEYCLOAK_REALM_URL (HTTP $HTTP_STATUS). Check --keycloak-url / SDP_KEYCLOAK_URL, --keycloak-realm / SDP_TENANT_NAME, and that the sem user or service account has the required SDP admin roles."
   fi
 }
 
@@ -946,7 +937,7 @@ mainStartTime=$(date +%s)
 cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null
 
 SHORT=u:,w:,v,y,d,x,h
-LONG=url:,url-dm:,self-hosted,client-id:,keycloak-url:,keycloak-realm:,legacy-keycloak,user-default-language:,workspace:,data-locations:,\
+LONG=url:,url-dm:,self-hosted,client-id:,keycloak-url:,keycloak-realm:,user-default-language:,workspace:,data-locations:,\
 no-spinner,no-icons,no-colors,skip:,ignore-missing-dlocs,keep-temp,split-translations,show-skipped,help
 OPTS=$(getopt -a -n "$(basename "$0")" --options $SHORT --longoptions $LONG -- "$@")
 
@@ -985,10 +976,6 @@ do
     --keycloak-realm)
       keycloakRealm="$2"
       shift 2
-      ;;
-    --legacy-keycloak)
-      LEGACY_KEYCLOAK=true
-      shift
       ;;
     --user-default-language)
       userDefaultLanguage="$2"

@@ -17,7 +17,6 @@ Options:
   --sdp-url <sdp-url>           The base URL of the SDP instance (defaults to \$SDP_URL)
   --sdp-dm-url <dm-url>         The base URL of the SDP DM module if different from <sdp-url>/dm (defaults to \$SDP_DM_URL)
   --sdp-keycloak-url <kc-url>   The base URL of the SDP Keycloak module (defaults to \$SDP_KEYCLOAK_URL)
-  --legacy-keycloak             Use legacy keycloak API (instead of Platform keycloak)
   --sdp-tenant-name <name>      The tenant name of the SDP instance (defaults to \$SDP_TENANT_NAME)
   --data-location <name>        The name of the data location to migrate (defaults to \$DATA_LOCATION)
   --datasource <name>           The name of the data source to use (defaults to \$DATASOURCE)
@@ -44,7 +43,6 @@ while (($#)); do
     --sdp-url)                  SDP_URL="$2"; shift 2 ;;
     --sdp-dm-url)               SDP_DM_URL="$2"; shift 2 ;;
     --sdp-keycloak-url)         SDP_KEYCLOAK_URL="$2"; shift 2 ;;
-    --legacy-keycloak)          LEGACY_KEYCLOAK="true"; shift 1 ;;
     --sdp-tenant-name)          SDP_TENANT_NAME="$2"; shift 2 ;;
     --data-location)            DATA_LOCATION="$2"; shift 2 ;;
     --datasource)               DATASOURCE="$2"; shift 2 ;;
@@ -67,7 +65,6 @@ checkMigrationMode
 STATUS_FILE="$WORKSPACE_DIR/status-data-location-${DATA_LOCATION}"
 SDP_DM_URL="${SDP_DM_URL:-${SDP_URL:+$SDP_URL/dm}}"
 [ -n "$SELF_HOSTED" ] && SELF_HOSTED_FLAG="--self-hosted" || SELF_HOSTED_FLAG=""
-[ -n "$LEGACY_KEYCLOAK" ] && LEGACY_KEYCLOAK_FLAG="--legacy-keycloak" || LEGACY_KEYCLOAK_FLAG=""
 
 function exportDataLocationModel {
   if [[ -z "$MODEL_EDITION_KEY" ]]; then
@@ -232,7 +229,6 @@ function importDataLocationResources {
       --keycloak-url "$SDP_KEYCLOAK_URL" --keycloak-realm "$SDP_TENANT_NAME" \
       --data-locations "$DATA_LOCATION" \
       $SELF_HOSTED_FLAG \
-      $LEGACY_KEYCLOAK_FLAG \
     notificationPolicies continuousLoads purgeSchedule dataNotifications
   executed "Import data location resources"
 }
@@ -255,7 +251,6 @@ function importDataLocationLoads {
       --keycloak-url "$SDP_KEYCLOAK_URL" --keycloak-realm "$SDP_TENANT_NAME" \
       --data-locations "$DATA_LOCATION" \
       $SELF_HOSTED_FLAG \
-      $LEGACY_KEYCLOAK_FLAG \
     integLoads
   executed "Import data location loads"
 }
@@ -268,7 +263,6 @@ function importDataLocationBatches {
       --keycloak-url "$SDP_KEYCLOAK_URL" --keycloak-realm "$SDP_TENANT_NAME" \
       --data-locations "$DATA_LOCATION" \
       $SELF_HOSTED_FLAG \
-      $LEGACY_KEYCLOAK_FLAG \
     integBatches
   executed "Import data location batches"
 }

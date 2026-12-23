@@ -17,7 +17,6 @@ Options:
   --sdp-url <sdp-url>           The base URL of the SDP instance (defaults to \$SDP_URL)
   --sdp-dm-url <dm-url>         The base URL of the SDP DM module if different from <sdp-url>/dm (defaults to \$SDP_DM_URL)
   --sdp-keycloak-url <kc-url>   The base URL of the SDP Keycloak module (defaults to \$SDP_KEYCLOAK_URL)
-  --legacy-keycloak             Use legacy keycloak API (instead of Platform keycloak)
   --sdp-tenant-name <name>      The tenant name of the SDP instance (defaults to \$SDP_TENANT_NAME)
   --sequence-increment <number> The sequence increment to use when exporting sequences (defaults to \$SEQUENCE_INCREMENT)
   --self-hosted                 Use this flag if migrating to a self-hosted SDP instance (defaults to \$SELF_HOSTED)
@@ -40,7 +39,6 @@ while (($#)); do
     --sdp-url)                SDP_URL="$2"; shift 2 ;;
     --sdp-dm-url)             SDP_DM_URL="$2"; shift 2 ;;
     --sdp-keycloak-url)       SDP_KEYCLOAK_URL="$2"; shift 2 ;;
-    --legacy-keycloak)        LEGACY_KEYCLOAK="true"; shift ;;
     --sdp-tenant-name)        SDP_TENANT_NAME="$2"; shift 2 ;;
     --sequence-increment)     SEQUENCE_INCREMENT="$2"; shift 2 ;;
     --self-hosted)            SELF_HOSTED="true"; shift ;;
@@ -59,7 +57,6 @@ checkMigrationMode
 SDP_DM_URL="${SDP_DM_URL:-${SDP_URL:+$SDP_URL/dm}}"
 STATUS_FILE="$WORKSPACE_DIR/status-repository"
 [ -n "$SELF_HOSTED" ] && SELF_HOSTED_FLAG="--self-hosted" || SELF_HOSTED_FLAG=""
-[ -n "$LEGACY_KEYCLOAK" ] && LEGACY_KEYCLOAK_FLAG="--legacy-keycloak" || LEGACY_KEYCLOAK_FLAG=""
 
 function exportRepositoryResources {
   executeOrSkip "Export repository resources" || return 0
@@ -106,7 +103,6 @@ function importRepositoryResources {
         --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
         --keycloak-realm "$SDP_TENANT_NAME" --keycloak-url "$SDP_KEYCLOAK_URL" \
         $SELF_HOSTED_FLAG \
-        $LEGACY_KEYCLOAK_FLAG \
         --split-translations \
       roles \
       notificationServers \
@@ -138,7 +134,6 @@ function importUsers {
         --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
         --keycloak-realm "$SDP_TENANT_NAME" --keycloak-url "$SDP_KEYCLOAK_URL" \
         $SELF_HOSTED_FLAG \
-        $LEGACY_KEYCLOAK_FLAG \
       users
   executed "Import users"
 }
@@ -163,7 +158,6 @@ function importRepositorySequences {
         --workspace "$WORKSPACE_DIR" --url "$SDP_URL" --url-dm "$SDP_DM_URL" \
         --keycloak-realm "$SDP_TENANT_NAME" --keycloak-url "$SDP_KEYCLOAK_URL" \
         $SELF_HOSTED_FLAG \
-        $LEGACY_KEYCLOAK_FLAG \
       sequences
   executed "Import repository sequences"
 }
